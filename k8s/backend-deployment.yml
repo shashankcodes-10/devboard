@@ -31,18 +31,19 @@ spec:
               name: secret-devboard
          resources:
             requests:
-              cpu: "5m"
-              memory: "12Mi"
+              cpu: "50m"
+              memory: "100Mi"
             limits:
-              cpu: "10m"
-              memory: "24Mi"
+              cpu: "100m"
+              memory: "200Mi"
 
          startupProbe:
             httpGet:
               path: /health
               port: 8080
             periodSeconds: 5
-            failureThreshold: 12     
+            timeoutSeconds: 2
+            failureThreshold: 24 
             
          readinessProbe:
             httpGet:

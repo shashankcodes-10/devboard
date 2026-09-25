@@ -1,6 +1,5 @@
-kind: PersistentVolume
 apiVersion: v1
-
+kind: PersistentVolume
 metadata:
   name: pv-devboard
   labels:
@@ -13,4 +12,12 @@ spec:
   accessModes:
     - ReadWriteOnce
   hostPath:
-    path: /mnt/data    
+    path: /mnt/data
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - kind-cluster-worker3
