@@ -1,0 +1,29 @@
+name: Static Application Security Testing
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  sast:
+    name: SAST - Semgrep
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: semgrep/semgrep:latest   # TODO: pin to a digest (semgrep/semgrep@sha256:...)
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # Runs the CLI directly (semgrep-action is deprecated). --error fails the job on findings.
+      # --severity ERROR keeps the gate on real problems; drop it for a stricter gate.
+      - name: Run Semgrep
+        run: >-
+          semgrep scan
+          --config p/golang --config p/javascript --config p/react --config p/python
+          --config p/dockerfile --config p/owasp-top-ten --config p/secrets
+          --severity ERROR --error --metrics=off .
