@@ -1,0 +1,90 @@
+name: Bump images in the deploy files
+
+# Writes the freshly pushed image tag into BOTH deploy methods and commits it to the branch:
+#   raw mode   k8s/app/backend.yml     -> <user>/devboard-backend:<tag>
+#              k8s/app/frontend.yml    -> <user>/devboard-frontend:<tag>
+#              k8s/app/ai-service.yml  -> <user>/devboard-ai-service:<tag>
+#   Helm mode  helm/devboard/values.yaml -> the three `tag:` lines
+# Raw image lines carry "# managed by bump.yml (image)"; the Helm tag lines carry
+# "# managed by bump.yml (tag)". Only marked lines are touched, so the two modes never drift and
+# you can switch between them at any time. ArgoCD sees the commit and rolls the new images out.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Image tag, e.g. sha-ab12cd3
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  bump:
+    name: Update image tags and push
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # two quick pushes must not race each other on the same branch
+    concurrency:
+      group: bump-manifest
+      cancel-in-progress: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0 # `git pull --rebase` below needs real history
+
+      - name: Update image lines
+        env:
+          TAG: ${{ inputs.tag }}
+          DH_USER: ${{ vars.DOCKERHUB_USERNAME }}
+        run: |
+          set -euo pipefail
+          [ -n "$DH_USER" ] || { echo "::error::repository variable DOCKERHUB_USERNAME is empty"; exit 1; }
+          case "$TAG" in sha-*) ;; *) echo "::error::tag must look like sha-<commit>, got '$TAG'"; exit 1;; esac
+
+          for pair in \
+            "k8s/app/backend.yml:devboard-backend" \
+            "k8s/app/frontend.yml:devboard-frontend" \
+            "k8s/app/ai-service.yml:devboard-ai-service"; do
+            file="${pair%%:*}"; name="${pair##*:}"
+            image="${DH_USER}/${name}:${TAG}"
+            [ -f "$file" ] || { echo "::error::$file not found"; exit 1; }
+            sed -i -E "s|^([[:space:]]+image:[[:space:]]*).*(# managed by bump.yml \(image\))\$|\1${image} \2|" "$file"
+            grep -q "image: ${image} # managed by bump.yml" "$file" \
+              || { echo "::error::image line was not updated in $file (is the marker comment missing?)"; exit 1; }
+          done
+
+          # Helm mode: three tag lines (backend, frontend, ai) in one values file
+          VALUES=helm/devboard/values.yaml
+          [ -f "$VALUES" ] || { echo "::error::$VALUES not found"; exit 1; }
+          sed -i -E "s|^([[:space:]]+tag:[[:space:]]*).*(# managed by bump.yml \(tag\))\$|\1\"${TAG}\" \2|" "$VALUES"
+          n="$(grep -c "tag: \"${TAG}\" # managed by bump.yml" "$VALUES" || true)"
+          [ "$n" = "3" ] || { echo "::error::expected 3 tag lines updated in $VALUES, got $n"; exit 1; }
+          git --no-pager diff -- k8s helm
+
+      - name: Commit and push
+        env:
+          TAG: ${{ inputs.tag }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- k8s helm; then
+            echo "deploy files already use ${TAG}, nothing to commit."
+            exit 0
+          fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          # scoped add: never commit anything but the deploy files
+          git add k8s helm
+          git commit -m "ci: deploy ${TAG} [skip ci]"
+
+          # another push may land meanwhile: rebase and retry
+          for i in 1 2 3; do
+            git pull --rebase origin "$BRANCH" && git push origin "HEAD:$BRANCH" && exit 0
+            echo "Push rejected (attempt ${i}); retrying..."
+            sleep $((i * 5))
+          done
+          exit 1
