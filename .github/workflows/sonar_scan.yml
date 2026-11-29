@@ -27,7 +27,7 @@ jobs:
       # qualitygate.wait makes the job fail if the Sonar quality gate fails.
       # Remove that argument if you only want the report without a gate.
       - name: SonarQube Scan
-        uses: SonarSource/sonarqube-scan-action@4d1dc0c91ee400dcf8a6dddf2f705ac36542e304 # v8.4.0
+        uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
         with:
           args: >
             -Dsonar.qualitygate.wait=true
