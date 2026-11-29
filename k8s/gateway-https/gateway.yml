@@ -1,0 +1,81 @@
+# HTTPS on your own domain. Used when devboard-raw.yml points its gateway path here
+# (scripts/configure.sh --domain does that and fills in the hostname below).
+# Port 80 stays open: Let's Encrypt validates through it, and it redirects to HTTPS.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: devboard-gateway
+  annotations:
+    # cert-manager sees this and creates the Certificate + the devboard-tls Secret.
+    # Start with staging; switch to letsencrypt-prod once it works (DEPLOY.md section 10).
+    cert-manager.io/cluster-issuer: letsencrypt-staging # configure:issuer
+spec:
+  gatewayClassName: envoy
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: devboard.example.com # configure:domain
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: devboard-tls
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: devboard-route
+spec:
+  hostnames:
+    - devboard.example.com # configure:domain
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: devboard-gateway
+      sectionName: https
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      timeouts:
+        request: 300s
+        backendRequest: 300s
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: frontend
+          port: 80
+          weight: 1
+---
+# Plain HTTP requests are redirected to HTTPS. (cert-manager's temporary challenge route has a
+# more specific path, so certificate issuing still works.)
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: devboard-http-redirect
+spec:
+  hostnames:
+    - devboard.example.com # configure:domain
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: devboard-gateway
+      sectionName: http
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
