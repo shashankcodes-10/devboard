@@ -1,0 +1,97 @@
+# Alert rules. Alertmanager is disabled, so these show up in Grafana/Prometheus (Alerts) only.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: devboard
+  namespace: observability
+  labels:
+    app.kubernetes.io/part-of: devboard
+spec:
+  groups:
+    - name: devboard-app
+      rules:
+        - alert: DevBoardBackendDown
+          expr: kube_deployment_status_replicas_available{namespace="devboard",deployment="backend"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "The Go backend has no available pods"
+            runbook: "kubectl -n devboard get pods; kubectl -n devboard describe deploy backend"
+
+        - alert: DevBoardFrontendDown
+          expr: kube_deployment_status_replicas_available{namespace="devboard",deployment="frontend"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "The frontend (nginx) has no available pods"
+            runbook: "kubectl -n devboard get pods; kubectl -n devboard logs deploy/frontend"
+
+        - alert: DevBoardDatabaseDown
+          expr: kube_statefulset_status_replicas_ready{namespace="devboard",statefulset="postgres"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Postgres has no ready pod: the backend cannot serve tasks"
+            runbook: "kubectl -n devboard describe pod postgres-0; kubectl -n devboard get pvc"
+
+        - alert: DevBoardPodsCannotStart
+          expr: kube_pod_container_status_waiting_reason{namespace="devboard",reason="CreateContainerConfigError"} == 1
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Pods cannot start: devboard-secret is probably not being synced"
+            runbook: "kubectl -n devboard describe externalsecret devboard-secret"
+
+        - alert: DevBoardPodRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="devboard"}[15m]) > 3
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "A devboard container restarted more than 3 times in 15 minutes"
+            runbook: "kubectl -n devboard get pods; kubectl -n devboard logs <pod> --previous"
+
+    - name: devboard-ai
+      rules:
+        - alert: AIServiceDown
+          expr: kube_deployment_status_replicas_available{namespace="devboard",deployment="ai-service"} == 0
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The AI service has no available pods"
+            runbook: "kubectl -n devboard logs deploy/ai-service"
+
+        - alert: OllamaDown
+          expr: kube_deployment_status_replicas_available{namespace="devboard",deployment="ollama"} == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Ollama has no ready pod (still pulling the model, or crashed)"
+            runbook: "kubectl -n devboard describe pod -l app=ollama; kubectl -n devboard logs deploy/ollama -c pull-model"
+
+        - alert: AIServiceHighErrorRate
+          expr: |
+            sum(rate(ai_service_requests_total{status="503"}[5m]))
+              /
+            sum(rate(ai_service_requests_total[5m])) > 0.1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "More than 10% of AI requests fail with 503 (model unreachable)"
+            runbook: "Grafana -> Explore -> Tempo -> service.name=ai-service status=error"
+
+        - alert: StoragePending
+          expr: kube_persistentvolumeclaim_status_phase{namespace="devboard",phase="Pending"} == 1
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "A PVC in devboard is stuck Pending"
+            runbook: "kubectl -n devboard describe pvc; check the gp3 StorageClass and the ebs-csi pods"
