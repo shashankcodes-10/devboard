@@ -1,0 +1,22 @@
+# local settings
+.env
+
+# build output / dependencies
+node_modules/
+dist/
+
+# the compiled Go binary was committed by accident; build it in Docker instead
+backend/devboard-backend
+
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+terraform/backend.hcl
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+**/.DS_Store
