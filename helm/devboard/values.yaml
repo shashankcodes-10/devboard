@@ -1,0 +1,68 @@
+# The three `tag:` lines are rewritten by .github/workflows/bump.yml after every image build
+# (all three images share one sha-<7> tag). Do not rename the markers.
+
+secrets:
+  # AWS Secrets Manager secret (created by Terraform, filled by scripts/set-secrets.sh)
+  postgresSecretName: devboard/postgres
+
+backend:
+  image:
+    repository: shashank971/devboard-backend
+    tag: "latest" # managed by bump.yml (tag)
+    pullPolicy: IfNotPresent
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 200m, memory: 200Mi }
+
+frontend:
+  image:
+    repository: shashank971/devboard-frontend
+    tag: "latest" # managed by bump.yml (tag)
+    pullPolicy: IfNotPresent
+  resources:
+    requests: { cpu: 25m, memory: 32Mi }
+    limits: { cpu: 100m, memory: 64Mi }
+  hpa:
+    minReplicas: 2
+    maxReplicas: 6
+    cpuUtilization: 70
+
+ai:
+  image:
+    repository: shashank971/devboard-ai-service
+    tag: "latest" # managed by bump.yml (tag)
+    pullPolicy: IfNotPresent
+  modelName: "llama3.2:1b"
+  resources:
+    requests: { cpu: 25m, memory: 96Mi }
+    limits: { cpu: 250m, memory: 256Mi }
+
+postgres:
+  image: postgres:16-alpine
+  storage: 5Gi
+  storageClass: gp3
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: 500m, memory: 512Mi }
+
+ollama:
+  image: ollama/ollama:0.12.6
+  storage: 10Gi
+  storageClass: gp3
+  resources:
+    requests: { cpu: 500m, memory: 1536Mi }
+    limits: { cpu: 1500m, memory: 3Gi }
+
+observability:
+  # OTLP/HTTP endpoint of the collector (installed in the observability namespace)
+  otlpEndpoint: http://otel-collector.observability.svc.cluster.local:4318      # AI service (OTLP/HTTP)
+  otlpGrpcEndpoint: http://otel-collector.observability.svc.cluster.local:4317  # Go backend (OTLP/gRPC)
+  podMonitor: true
+
+gateway:
+  name: devboard-gateway
+  # empty = HTTP only on the load balancer hostname
+  hostname: ""
+  tls:
+    enabled: false
+    clusterIssuer: letsencrypt-staging
