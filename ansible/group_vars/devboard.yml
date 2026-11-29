@@ -1,0 +1,25 @@
+---
+# Every setting lives here, so all four playbooks read the same values.
+
+aws_region: us-west-2
+
+# The user you SSH in as. Ubuntu AMIs use `ubuntu`.
+login_user: ubuntu
+
+# Match this to cluster_version in terraform/terraform.tfvars (kubectl supports one minor of skew).
+kubectl_version: "1.36"
+
+# Leave EMPTY when the EC2 machine has an IAM role attached (see DEPLOY.md step 1). Safer.
+# Otherwise: ansible-vault encrypt_string 'AKIA...' --name aws_access_key
+aws_access_key: ""
+aws_secret_key: ""
+
+# Change to YOUR repo: ArgoCD deploys from Git and you must be able to push to it.
+repo_url: https://github.com/shashankcodes-10/devboard.git
+repo_branch: main
+
+# Git identity for commits made ON the EC2 machine (set once by 03-clone-repo.yml, never asked again).
+# The machine commits when you run configure.sh / set your domain / fix a manifest, and pushes so ArgoCD can see it.
+# Use the email of your GitHub account so the commits are linked to you.
+git_user_name: "Shashank Pipal"
+git_user_email: "u10shashank@gmail.com"
