@@ -1,0 +1,16 @@
+# Prometheus scrapes the AI service's own /metrics (ai_service_requests_total).
+# The Go backend and nginx expose no metrics; their health shows up through kube-state-metrics.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: ai-service
+  labels:
+    app: ai-service
+spec:
+  selector:
+    matchLabels:
+      app: ai-service
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
