@@ -1,61 +1,58 @@
-name: DEPENDENCY CHECK 
+name: Dependency Check
 
-on: 
+on:
   workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   dependency_check:
-   runs-on: ubuntu-latest
- # ---------------- FRONTEND ----------------  
-   steps:
-    - name: code checkout
-      uses: actions/checkout@v7
+    name: SCA - npm audit, govulncheck, pip-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
-    - name: setup node
-      uses: actions/setup-node@v7
-      with:
-        node-version: '26'
-        cache: npm
-        cache-dependency-path: frontend/package-lock.json 
+      # ---------------- FRONTEND ----------------
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
-    - name: install dependency
-      run: npm ci --legacy-peer-deps
-      working-directory: frontend
-    
-    - name:  Dependency Vulnerability Scan
-      run: npm audit
-      working-directory: frontend
-# ---------------- BACKEND ----------------
-    - name: setup go
-      uses: actions/setup-go@v7
-      with:
-        go-version: '1.25'
-        go-version-file: backend/go.mod
-        cache-dependency-path: backend/go.sum
+      - name: Install npm packages
+        working-directory: frontend
+        run: npm ci --legacy-peer-deps
 
-    - name: Download Dependencies
-      run: go mod download
-      working-directory: backend
+      # Fails on HIGH and CRITICAL only; plain `npm audit` also fails on LOW noise.
+      - name: npm audit
+        working-directory: frontend
+        run: npm audit --audit-level=high
 
-    - name: Run Govulncheck
-      run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
-      working-directory: backend
+      # ---------------- BACKEND ----------------
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
 
+      - name: govulncheck
+        working-directory: backend
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
 
-#-------------for fixing dependency issues----------------------
+      # ---------------- AI SERVICE ----------------
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.13'
 
-#-------------frontend fix ------------------------------------------
-#cd frontend
-#npm install -D @vitejs/plugin-react@latest
-#npm audit fix
-#npm audit      
-#npm install react-router-dom@7.18.3
-#npm audit
-
-#-------------backend fix ------------------------------------------
-# cd backend
-# go mod edit -go=1.25
-# go get golang.org/x/net@v0.38.0
-# go mod tidy
-# go build ./...
-# go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+      - name: pip-audit
+        working-directory: ai-service
+        run: |
+          pip install --require-hashes --only-binary :all: -r requirements-dev.lock
+          pip-audit --require-hashes -r requirements.lock

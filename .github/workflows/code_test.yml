@@ -1,42 +1,57 @@
-name: CODE TEST
+name: Test
 
 on:
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
-  code_test:
+  test:
+    name: Unit tests - Go, Vitest, pytest
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: code checkout
-        uses: actions/checkout@v7
- # ---------------- FRONTEND ----------------
-      - name: setup node
-        uses: actions/setup-node@v6
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # ---------------- FRONTEND ----------------
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '26'
           cache: npm
-          cache-dependency-path: frontend/package.json
+          cache-dependency-path: frontend/package-lock.json
 
-      - name: install dependency
-        run: npm ci --legacy-peer-deps    
+      - name: Install npm packages
         working-directory: frontend
+        run: npm ci --legacy-peer-deps
 
-      - name: code test for node
+      - name: Vitest
+        working-directory: frontend
         run: npm run test
-        working-directory: frontend
 
- # ---------------- BACKEND ----------------
-      - name: setup go
-        uses: actions/setup-go@v6
+      # ---------------- BACKEND ----------------
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: '1.25'
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
-      - name: Download Dependencies
-        run: go mod download
-        working-directory: backend 
+      - name: go test
+        working-directory: backend
+        run: go test ./...
 
-      - name: code test for go
-        run: go test
-        working-directory: backend    
+      # ---------------- AI SERVICE ----------------
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.13'
+
+      - name: pytest
+        working-directory: ai-service
+        run: |
+          pip install --require-hashes --only-binary :all: -r requirements-dev.lock
+          python -m pytest

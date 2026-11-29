@@ -1,40 +1,81 @@
-name: DEVSECOPS
+name: DevSecOps
 
 on:
+  push:
+    branches: [main]
+    # Only rebuild when code or the pipeline changes. The bump commit only touches k8s/,
+    # so it can never trigger another run.
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'ai-service/**'
+      - '.github/workflows/**'
+      - 'sonar-project.properties'
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: Image platforms (default amd64 only; use linux/amd64,linux/arm64 for multi-arch)
+        default: linux/amd64
+        type: string
+
+# Cancel superseded PR runs, but never cancel a run on main (it may be mid-deploy)
+concurrency:
+  group: devsecops-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Least privilege by default; jobs that need more ask for it explicitly below
+permissions:
+  contents: read
+  pull-requests: read
 
 jobs:
-  code_quality:
+  # ---- Stage 1: all checks run in parallel; only the image push waits for every one ----
+  secrets-scan:
+    uses: ./.github/workflows/secrets_scanning.yml
+
+  lint:
     uses: ./.github/workflows/code_quality.yml
 
-  secrets_scanning:
-    uses:  ./.github/workflows/secrets_scanning.yml
+  sast:
+    uses: ./.github/workflows/sast.yml
 
-  dependency_check:
-    uses:  ./.github/workflows/dependency_check.yml 
+  dependency-check:
+    uses: ./.github/workflows/dependency_check.yml
 
-  docker_scan:
-    uses:  ./.github/workflows/docker_scan.yml   
-    secrets: inherit
+  test:
+    uses: ./.github/workflows/code_test.yml
 
-  sonar_scan:
-    uses:  ./.github/workflows/sonar_scan.yml   
-    secrets: inherit  
+  sonar:
+    uses: ./.github/workflows/sonar_scan.yml
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
 
-  code_test:
-    uses:  ./.github/workflows/code_test.yml    
+  image-scan:
+    uses: ./.github/workflows/docker_scan.yml
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
-  docker_push:
-    needs: [code_quality,secrets_scanning,dependency_check,docker_scan,sonar_scan,code_test]
-    uses:  ./.github/workflows/docker_push.yml   
-    secrets: inherit   
+  # ---- Stage 2: only on main, only if every check passed ----
+  docker-push:
+    needs: [secrets-scan, lint, sast, dependency-check, test, sonar, image-scan]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/docker_push.yml
+    with:
+      platforms: ${{ inputs.platforms || 'linux/amd64' }}
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
-  deploy: 
-    needs: [ docker_push]  
-    uses:  ./.github/workflows/deploy.yml   
-    secrets: inherit   
+  # ---- Stage 3: write the new image tag into k8s/app and helm/devboard; Argo CD rolls it out ----
+  bump-manifest:
+    needs: docker-push
+    uses: ./.github/workflows/bump.yml
+    permissions:
+      contents: write
+    with:
+      tag: ${{ needs.docker-push.outputs.tag }}
 
-  dast:
-    needs: [ deploy]  
-    uses:  ./.github/workflows/dast.yml   
-    secrets: inherit     
+  # Deploying is Argo CD's job now. DAST is manual: run the "DAST" workflow (dast.yml) from the
+  # Actions tab and give it the load balancer URL.

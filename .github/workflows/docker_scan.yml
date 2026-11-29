@@ -1,41 +1,66 @@
-name: DOCKER SCAN
+name: Image Scan
 
 on:
   workflow_call:
+    secrets:
+      DOCKERHUB_TOKEN:
+        required: true
+
+permissions:
+  contents: read
 
 jobs:
-  docker_scan:
+  image_scan:
+    name: Hadolint + Trivy (${{ matrix.service }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-       folders: [frontend,backend]  
+        service: [backend, frontend, ai-service]
     steps:
-     - name: code checkout
-       uses: actions/checkout@v7
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
-     - name: hadolint     # ---------------- DOCKERFILE SCAN ----------------
-       uses: hadolint/hadolint-action@v3.1.0
-       with:
-        dockerfile: ${{ matrix.folders}}/Dockerfile     
+      - name: Hadolint
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: ${{ matrix.service }}/Dockerfile
 
-     - name: login to docker hub
-       uses: docker/login-action@v4
-       with:
-        username: ${{ vars.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
-     - name: docker image build
-       run: docker build -t devboard-${{ matrix.folders}}:latest  .
-       working-directory: ${{ matrix.folders}}
+      # backend and frontend use Docker Hardened Images (dhi.io), which need a login
+      - name: Login to dhi.io
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: dhi.io
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-     - name: Run Trivy vulnerability scanner        # ---------------- IMAGE SCAN ----------------
-       uses: aquasecurity/trivy-action@v0.36.0  
-       continue-on-error: true
-       with:
-          image-ref: 'devboard-${{ matrix.folders}}:latest'
-          format: 'table'
+      # Build once (amd64) into the local Docker daemon and write the layer cache.
+      # docker_push.yml reads the same cache scope, so the real build there is mostly cache hits.
+      - name: Build image (local, not pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: ${{ matrix.service }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: devboard-${{ matrix.service }}:scan
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,scope=${{ matrix.service }},mode=max
+
+      # Blocking: fixable CRITICAL vulnerabilities fail the pipeline.
+      # Use `severity: CRITICAL,HIGH` for a stricter gate. Accepted risks go in .trivyignore.
+      - name: Trivy vulnerability scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: devboard-${{ matrix.service }}:scan
+          trivyignores: .trivyignore
+          format: table
           exit-code: '1'
           ignore-unfixed: true
-          vuln-type: 'os,library'
-          severity: 'CRITICAL,HIGH'
+          severity: CRITICAL
