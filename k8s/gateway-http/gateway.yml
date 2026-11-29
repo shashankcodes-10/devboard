@@ -1,0 +1,44 @@
+# HTTP only: reachable on the load balancer hostname. Used when you have no domain.
+# The GatewayClass "envoy" is created by scripts/deploy.sh (gitops/gateway/gatewayclass.yml).
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: devboard-gateway
+spec:
+  gatewayClassName: envoy
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+# One route. nginx inside the frontend pod splits /api/ (Go backend) and /api/ai/* (AI service),
+# so the Gateway only has to know about the frontend.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: devboard-route
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: devboard-gateway
+      sectionName: http
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      # The AI answers are streamed and a small model on CPU can take minutes. Envoy's default
+      # request timeout is 15 s, which would cut them off.
+      timeouts:
+        request: 300s
+        backendRequest: 300s
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: frontend
+          port: 80
+          weight: 1
