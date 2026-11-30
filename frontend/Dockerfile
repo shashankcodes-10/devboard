@@ -18,6 +18,9 @@ COPY --from=builder /app/default.conf /etc/nginx/conf.d/default.conf
 
 COPY --from=builder /app/dist /usr/share/nginx/html
 
+# Unprivileged user (uid 65532 is the non-root user of the hardened nginx image); port 8080 needs no root.
+USER 65532:65532
+
 EXPOSE 8080
 
 CMD ["-g","daemon off;"]

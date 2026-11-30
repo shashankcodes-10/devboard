@@ -37,7 +37,10 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version-file: backend/go.mod
+          # Not go-version-file: go.mod says "go 1.26.0", which would pin the FIRST 1.26 release and
+          # govulncheck then reports ~30 fixed standard-library CVEs. "1.26" + check-latest = newest patch.
+          go-version: "1.26"
+          check-latest: true
           cache-dependency-path: backend/go.sum
 
       - name: gofmt
