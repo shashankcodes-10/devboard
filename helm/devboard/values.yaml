@@ -8,7 +8,7 @@ secrets:
 backend:
   image:
     repository: shashank971/devboard-backend
-    tag: "sha-3087076" # managed by bump.yml (tag)
+    tag: "sha-0761035" # managed by bump.yml (tag)
     pullPolicy: IfNotPresent
   resources:
     requests: { cpu: 50m, memory: 64Mi }
@@ -17,7 +17,7 @@ backend:
 frontend:
   image:
     repository: shashank971/devboard-frontend
-    tag: "sha-3087076" # managed by bump.yml (tag)
+    tag: "sha-0761035" # managed by bump.yml (tag)
     pullPolicy: IfNotPresent
   resources:
     requests: { cpu: 25m, memory: 32Mi }
@@ -30,7 +30,7 @@ frontend:
 ai:
   image:
     repository: shashank971/devboard-ai-service
-    tag: "sha-3087076" # managed by bump.yml (tag)
+    tag: "sha-0761035" # managed by bump.yml (tag)
     pullPolicy: IfNotPresent
   modelName: "llama3.2:1b"
   resources:

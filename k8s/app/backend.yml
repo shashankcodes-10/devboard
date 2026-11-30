@@ -63,7 +63,7 @@ spec:
             limits: { cpu: 50m, memory: 16Mi }
       containers:
         - name: backend
-          image: shashank971/devboard-backend:sha-3087076 # managed by bump.yml (image)
+          image: shashank971/devboard-backend:sha-0761035 # managed by bump.yml (image)
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsUser: 65532
