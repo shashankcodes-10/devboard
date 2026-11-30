@@ -18,6 +18,9 @@ WORKDIR /app
 
 COPY --from=builder /app/backend /app/backend
 
+# Run as an unprivileged user instead of root.
+USER 65532:65532
+
 EXPOSE 8080
 
 ENTRYPOINT ["./backend"]
