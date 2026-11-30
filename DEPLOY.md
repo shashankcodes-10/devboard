@@ -52,7 +52,8 @@ The Docker Hub repositories must be public (or add an image pull secret). CI nee
 Ansible vars. Pass the same value to bootstrap (`-var=region=<same>`) and `aws configure set region <same>` on the EC2 machine.
 A region change is a **rebuild**, not a move.
 
-**Cost:** 3 × `t3.large` nodes, one NAT gateway, an NLB and EBS volumes: roughly 0.30 USD/hour. Tear down when you stop (step 13).
+**Cost:** EKS control plane (0.10 USD/h) + 3 × `t3.large` nodes (~0.25) + one NAT gateway (~0.045) + an NLB (~0.02) + EBS volumes:
+roughly **0.45 USD/hour** (about 11 USD/day) in `us-west-2`, before data transfer. Tear down when you stop (step 13).
 
 ---
 
@@ -89,6 +90,13 @@ ansible-playbook -i inventory.ini site.yml
 Installs AWS CLI v2, Terraform, kubectl, Helm, gh, jq, dig, git, clones the repo to `~/devboard` and verifies.
 **You know it worked when** `04-verify` prints a version for every tool, `Terraform ... is fine` and `Logged in to AWS as arn:aws:...`.
 
+Playbook 02 writes `AWS_REGION` and the `k` alias to `/etc/profile.d/devboard.sh`, which only a **new login shell** reads. Load it now,
+or the `--region "$AWS_REGION"` commands later in this guide fail with an empty region:
+
+```bash
+source /etc/profile.d/devboard.sh && echo "$AWS_REGION"      # us-west-2
+```
+
 ## 3. Log in and configure the repo
 
 The git identity for commits made on this machine is set once by `03-clone-repo.yml` from `git_user_name` / `git_user_email`
@@ -96,18 +104,23 @@ in `ansible/group_vars/devboard.yml` (use the email of your GitHub account). Log
 
 ```bash
 cd ~/devboard
-gh auth login                       # or use a personal access token over HTTPS
+gh auth login                       # GitHub.com -> HTTPS -> login with a browser code (scopes: repo, workflow)
+gh auth setup-git                   # makes plain `git push` use that login; without it push asks for a password
 ```
 
 Then point the files at your repo, region and (optionally) domain. Everything you can change is marked `# configure:`:
 
 ```bash
-./scripts/configure.sh --repo shashankcodes-10/devboard --branch main --region us-west-2 --email you@example.com
+./scripts/configure.sh --repo shashankcodes-10/devboard --branch main --region us-west-2 --email YOUR_REAL_EMAIL
 git add -A && git commit -m "configure for my environment" && git push
 ```
 
-`--email` is the Let's Encrypt contact. No domain yet? Skip `--domain`: the app is served over HTTP on the load balancer
-hostname. Add the domain in step 10.
+`--email` is the Let's Encrypt contact: use a **real address** (Let's Encrypt rejects `example.com`; it only matters from step 10 on,
+but set it now). If the repo already has your address in `gitops/cert-manager/clusterissuers.yml`, the command changes nothing.
+No domain yet? Skip `--domain`: the app is served over HTTP on the load balancer hostname. Add the domain in step 10.
+
+> **Before every `git push` from this machine, run `git pull --rebase` first.** After each image build, CI (`bump.yml`) pushes a
+> commit to `main`; your local clone does not have it, so a plain push is rejected as non-fast-forward.
 
 **File naming: `.yml` only.** Every file in this repo ends in `.yml`; ArgoCD and the scripts rely on it.
 
@@ -127,7 +140,7 @@ Commit `terraform/.terraform.lock.hcl` so provider versions are pinned.
 ## 5. Build the cluster
 
 ```bash
-terraform plan                       # ~70 resources
+terraform plan                       # several dozen resources (VPC, EKS, node group, add-ons, IAM, ArgoCD, 2 secrets)
 terraform apply                      # 15-20 minutes
 $(terraform output -raw configure_kubectl)
 ```
@@ -181,13 +194,15 @@ aws secretsmanager get-secret-value --secret-id devboard/postgres --query Secret
 
 ## 7. Push
 
-Done in step 3. If you changed anything since: `git push`. (`deploy.sh` warns about unpushed commits.)
+Done in step 3. If you changed anything since: `git pull --rebase && git push`. (`deploy.sh` warns about unpushed commits.)
 
 ---
 
 ### ══ HARD GATE ══
 
-`scripts/deploy.sh` runs exactly these checks first and stops if one fails:
+`scripts/deploy.sh` runs these checks first and stops at the first failure: kubeconfig for the cluster, nodes reachable, ArgoCD
+installed, current branch on `origin`, every `repoURL` equal to your `origin`, every `targetRevision` equal to the branch, and both
+secrets have a value. To see the same things yourself before you run it:
 
 ```bash
 kubectl config current-context | grep devboard-eks
@@ -196,6 +211,13 @@ git ls-remote --exit-code --heads origin main
 aws secretsmanager get-secret-value --secret-id devboard/postgres >/dev/null && echo ok
 aws secretsmanager get-secret-value --secret-id devboard/grafana  >/dev/null && echo ok
 grep -rhoE 'repoURL: https://github.com/\S+' gitops/argocd | sort -u         # only YOUR repo
+```
+
+One more check, not in the script: the Envoy Gateway chart version it installs (`EG_VERSION` in `scripts/deploy.sh`) must exist.
+If this command errors, install another version with `EG_VERSION=<version> ./scripts/deploy.sh`:
+
+```bash
+helm show chart oci://docker.io/envoyproxy/gateway-helm --version v1.10.0 | head -3
 ```
 
 ---
@@ -226,7 +248,7 @@ It is idempotent (safe to re-run) and does this:
 | --- | --- | --- |
 | 1 | Envoy Gateway + GatewayClass `envoy` (NLB) | `helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.0 -n envoy-gateway-system --create-namespace --wait`, then `kubectl apply -f gitops/gateway/gatewayclass.yml` |
 | 2 | Platform app-of-apps | `kubectl apply -f gitops/argocd/platform.yml` |
-| 3 | Waits for ESO, the `ClusterSecretStore`, cert-manager | |
+| 3 | Waits for ESO, then **applies** the `ClusterSecretStore` (your region, from `terraform.tfvars`) and waits for it, then waits for cert-manager | `sed "s|__REGION__|us-west-2|" scripts/templates/cluster-secret-store.yml \| kubectl apply -f -` |
 | 4 | The application | `kubectl apply -f gitops/argocd/devboard-raw.yml` (or `devboard-helm.yml`) |
 | 5 | Waits, prints status and the load balancer address | |
 
@@ -294,10 +316,11 @@ Baseline is a passive scan (it only spiders and observes), safe for your own app
 
 Order matters: the DNS record cannot exist before the load balancer does, and the certificate cannot be issued before DNS resolves.
 
-1. Set the domain and a real email, push, and re-apply the Application (it is applied by hand, so edits need a re-apply):
+1. Set the domain and a real email, push, and re-apply the Application (it is applied by hand, so edits need a re-apply).
+   From here on the app answers only on your domain; the bare load balancer hostname stops serving it:
    ```bash
-   ./scripts/configure.sh --domain devboard.example.com --email you@example.com
-   git add -A && git commit -m "enable https" && git push
+   ./scripts/configure.sh --domain devboard.example.com --email YOUR_REAL_EMAIL
+   git add -A && git commit -m "enable https" && git pull --rebase && git push
    kubectl apply -f gitops/argocd/devboard-raw.yml        # or devboard-helm.yml in Helm mode
    kubectl -n argocd annotate app devboard argocd.argoproj.io/refresh=hard --overwrite
    kubectl -n argocd annotate app cert-manager-config argocd.argoproj.io/refresh=hard --overwrite
@@ -311,7 +334,8 @@ Order matters: the DNS record cannot exist before the load balancer does, and th
    | CNAME | `devboard` | the hostname above |
 
    **Do not continue until** `dig +short @8.8.8.8 devboard.example.com` returns the NLB and
-   `curl -s -o /dev/null -w '%{http_code}\n' http://devboard.example.com/` returns 200 (Let's Encrypt allows 5 failed validations per hostname per hour).
+   `curl -s -o /dev/null -w '%{http_code}\n' http://devboard.example.com/` returns **301** (the redirect to HTTPS; a 200 means the old HTTP gateway is still
+   active: wait for ArgoCD to sync, or refresh the app). Let's Encrypt allows 5 failed validations per hostname per hour.
 3. The first certificate comes from **staging** (browsers warn: expected):
    ```bash
    kubectl -n devboard get certificate,challenge        # READY True after ~1-2 min
@@ -320,8 +344,10 @@ Order matters: the DNS record cannot exist before the load balancer does, and th
    If that flag is missing: `kubectl -n cert-manager rollout restart deploy cert-manager`.
 4. Switch to a trusted certificate: set the issuer to `letsencrypt-prod` (raw: `cert-manager.io/cluster-issuer` in `k8s/gateway-https/gateway.yml`; Helm: `clusterIssuer` in `gitops/argocd/devboard-helm.yml`), then
    ```bash
-   git add -A && git commit -m "use production certificate" && git push
+   git add -A && git commit -m "use production certificate" && git pull --rebase && git push
    kubectl apply -f gitops/argocd/devboard-raw.yml        # or devboard-helm.yml
+   kubectl -n argocd annotate app devboard argocd.argoproj.io/refresh=hard --overwrite
+   kubectl -n argocd get app devboard                     # wait for Synced, so the Gateway carries the new issuer
    kubectl -n devboard delete certificate devboard-tls --ignore-not-found
    kubectl -n devboard delete secret devboard-tls --ignore-not-found
    kubectl -n devboard get certificate -w
@@ -368,7 +394,7 @@ under Prometheus → Alerts.
 
 Push to `main` → your existing workflows build, scan and push `shashank971/devboard-*:sha-<7>` → `bump.yml` commits the new tag to
 `k8s/app/*.yml` **and** `helm/devboard/values.yaml` (`[skip ci]`) → ArgoCD rolls it out. Roll back by reverting that commit.
-If `main` is branch-protected, allow `github-actions[bot]` to push. `terraform-ci.yml` lints `terraform/` on changes.
+If `main` is branch-protected, allow `github-actions[bot]` to push. On the EC2 machine, `git pull --rebase` before every push (CI commits to `main`). `terraform-ci.yml` lints `terraform/` on changes.
 Never `kubectl edit` managed resources: `selfHeal` reverts them within minutes. Commit and push instead.
 
 ## 13. Tear it all down
