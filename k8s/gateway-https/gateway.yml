@@ -8,7 +8,7 @@ metadata:
   annotations:
     # cert-manager sees this and creates the Certificate + the devboard-tls Secret.
     # Start with staging; switch to letsencrypt-prod once it works (DEPLOY.md section 10).
-    cert-manager.io/cluster-issuer: letsencrypt-staging # configure:issuer
+    cert-manager.io/cluster-issuer: letsencrypt-prod # configure:issuer
 spec:
   gatewayClassName: envoy
   listeners:
@@ -21,7 +21,7 @@ spec:
     - name: https
       protocol: HTTPS
       port: 443
-      hostname: devboard.example.com # configure:domain
+      hostname: devboard.shashankpipal.in # configure:domain
       tls:
         mode: Terminate
         certificateRefs:
@@ -38,7 +38,7 @@ metadata:
   name: devboard-route
 spec:
   hostnames:
-    - devboard.example.com # configure:domain
+    - devboard.shashankpipal.in # configure:domain
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
@@ -67,7 +67,7 @@ metadata:
   name: devboard-http-redirect
 spec:
   hostnames:
-    - devboard.example.com # configure:domain
+    - devboard.shashankpipal.in # configure:domain
   parentRefs:
     - group: gateway.networking.k8s.io
       kind: Gateway
