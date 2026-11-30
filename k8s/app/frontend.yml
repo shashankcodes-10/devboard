@@ -33,7 +33,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: frontend
-          image: shashank971/devboard-frontend:latest # managed by bump.yml (image)
+          image: shashank971/devboard-frontend:sha-3087076 # managed by bump.yml (image)
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

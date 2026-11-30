@@ -36,7 +36,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: ai-service
-          image: shashank971/devboard-ai-service:latest # managed by bump.yml (image)
+          image: shashank971/devboard-ai-service:sha-3087076 # managed by bump.yml (image)
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsNonRoot: true
