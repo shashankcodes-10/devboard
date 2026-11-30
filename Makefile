@@ -5,7 +5,7 @@ help:
 	@echo ""
 	@echo "DevBoard commands:"
 	@echo "  make setup   create your .env file (first time only)"
-	@echo "  make up      build and start everything"
+	@echo "  make up      build and start everything (first run downloads the ~1.3 GB AI model)"
 	@echo "  make down    stop everything"
 	@echo "  make logs    watch the logs"
 	@echo "  make ps      show what is running"
@@ -41,6 +41,9 @@ smoke:
 	curl -s -o /dev/null -w "  HTTP %{http_code}\n" http://localhost:8080/
 	@echo "tasks from the database:"
 	curl -s "http://localhost:8080/api/tasks?project_id=1"
+	@echo ""
+	@echo "AI service (through the frontend):"
+	curl -s http://localhost:8080/api/ai/health
 	@echo ""
 
 # These are command names, not files — so make always runs them.
